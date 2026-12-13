@@ -1,107 +1,63 @@
 # Charco Call Assistant
 
-An AI voice assistant that **answers Miller's phone calls** (greets the caller in polished English, understands English/Hinglish speech, answers FAQs, takes a message, and saves a summary), **takes spoken commands from Miller himself** when he calls the number (see Command mode below), and can also **place an outbound enquiry call** that speaks a given script and records the reply.
+An AI voice assistant that answers Miller's phone calls — greeting the caller in polished English, understanding English and Hinglish speech, answering FAQs, taking a message and saving a summary — and that also takes spoken commands from Miller himself and can place outbound enquiry calls.
 
-## Architecture (5 lines)
+Live: https://call-assistant-umber.vercel.app
 
-1. `server.js` — one Express app: static pages, Twilio voice webhooks (`/voice/*`), JSON API (`/api/*`).
-2. Telephony = **Twilio**: it bridges the phone call and POSTs each step to our webhooks; we reply with TwiML (Polly voices `hi-IN`/`en-IN`).
-3. `lib/dialogue.js` — plain-JS dialogue manager: FAQ intent matching + name capture. **No external AI/LLM key needed.**
-4. `lib/store.js` — call summaries (caller, time, purpose, message, transcript) in `data/calls.json`, viewable at `/api/calls`; Miller's voice commands in `data/commands.json`, viewable at `/api/commands`.
-5. `public/test-call.html` — the same conversation flow running 100% in the browser (Web Speech API), so it can be tested **today, with zero accounts**.
+## The Problem
 
-## What works right now (no keys)
+When Miller cannot answer his phone, callers get nothing — no greeting, no information and no way to leave a message that is actually recorded. At the same time, the things he wants to remember or get done often come to him when he is away from a keyboard, with no quick way to capture them.
 
-- ⏱ **Under-a-minute calls (Miller's rule):** every call is capped at **60 seconds** and normally wraps up in **20–30 seconds** — the flow is lean (greeting → name → purpose → one answer/message → at most one "anything else?" → wrap-up), elapsed time is enforced server-side at the 45-second wrap-up point, and the browser demo shows a live timer with the same cap.
-- Landing page: `GET /`
-- **Browser Test Call**: `GET /test-call.html` — talk to Charco with your mic (Chrome/Edge), or type replies. Summary is shown on screen and kept in the browser. A mode toggle at the top switches between **Answering mode** (as a caller) and **Command mode** (as Miller — dictate a command and see it land in the on-page Command inbox).
-- **Command mode** (phone + demo): when Miller himself calls, he dictates a command instead of getting the answering flow — details in the Command mode section below.
-- Call log API: `GET /api/calls` · Commands API: `GET /api/commands` · Health: `GET /api/health` (includes command counts)
-- All `/voice/*` webhooks return valid TwiML even without keys (TwiML needs no credentials).
-- `POST /api/outbound-call` returns a clear `503 telephony_not_configured` JSON until keys are added — it never crashes.
+## Why I Built It
 
-## Command mode — Miller gives orders by phone
+I built Charco so a missed call still gets a helpful answer: the caller is greeted, their question is answered or their message is taken and saved, and Miller can also call the same number to dictate a command — turning the assistant number into a personal command line he can use by phone.
 
-Decided by Miller on 2026-10-14: the same assistant number doubles as his personal command line.
+## How It Works
 
-**How it triggers.** `POST /voice/incoming` compares the incoming `From` with `config.ownerPhone` (`+919506605427`) by **last 10 digits** — so `+91…`, `0…` and bare forms of his number all match. A match runs the command flow; **every other caller gets the normal answering flow, completely unchanged.**
+Charco is one Express app. When a call comes in, Twilio bridges the call and posts each step to the app's voice webhooks, and the app replies with TwiML using Polly voices (`hi-IN` / `en-IN`). The dialogue manager in `lib/dialogue.js` matches the caller's words against FAQ intents in plain JavaScript, captures their name, answers or takes a message, and saves a call summary (caller, time, purpose, message and transcript) in `data/calls.json`. Every call is capped at 60 seconds and normally wraps up in 20–30 seconds: greeting, name, purpose, one answer or message, then wrap-up, with a server-side wrap-up at the 45-second mark. When Miller himself calls, the number is recognised and the call switches to Command mode: he dictates one command in Hinglish, it is saved to `data/commands.json` with status `new`, and Charco speaks a confirmation. Commands can be listed with `GET /api/commands` and marked done with `POST /api/commands/:id/done`. Charco can also place an outbound enquiry call that speaks a given script and records the reply. A browser demo at `public/test-call.html` runs the same conversation flow entirely in the browser (Web Speech API) with an Answering mode / Command mode toggle, so the flow can be tried with a microphone or typed replies and no accounts.
 
-**The flow** (one gather + one confirmation, ~20–30 seconds — the 1-minute rule and the 45-second elapsed guard apply exactly as in the answering flow):
+## Technologies Used
 
-1. Greeting: *"Welcome back, Miller. Boliye, kya command hai?"* (Hinglish by design — it is spoken only to Miller.)
-2. Miller dictates one command, e.g. *"Note kar lo kal subah saat baje uthana hai"* or *"Mera LeetCode status batao"*.
-3. The command is saved to `data/commands.json` as `{ id, at, from, commandText, status: "new" }`.
-4. Charco speaks the confirmation — *"Note kar liya: \<command\>. Main ispar kaam karke WhatsApp par report dunga."* — and hangs up.
-5. If nothing is heard: one retry with a prompt line, then the call ends politely.
+- Node.js and Express (`server.js`)
+- Twilio for telephony, with TwiML and Polly voices (`hi-IN` / `en-IN`)
+- Plain JavaScript for the dialogue manager — no external AI or LLM key is needed
+- Web Speech API for the browser test-call demo
+- JSON files for storage (`data/calls.json` for call summaries, `data/commands.json` for commands)
+- Vercel for hosting, with `api/index.js` as the serverless entry point
 
-**How Charco consumes commands:**
+## Architecture
 
-- `GET /api/commands` — all commands, newest first. `GET /api/commands?status=new` — only unexecuted ones.
-- `POST /api/commands/:id/done` — mark a command executed (sets `status: "done"` and `doneAt`).
-- `GET /api/health` — includes `commands: { total, new }` counts.
+`server.js` is one Express app: static pages, Twilio voice webhooks under `/voice/*` and a JSON API under `/api/*`. Telephony is Twilio: it bridges the phone call and posts each step to the webhooks, and the app replies with TwiML. `lib/dialogue.js` is the plain-JS dialogue manager (FAQ intent matching and name capture), and `lib/store.js` handles the JSON-file storage. `public/test-call.html` is the browser demo of the same flow. Configuration lives in `config.js` and `.env` (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `PUBLIC_BASE_URL`). On Vercel the data files are ephemeral, so call summaries and commands do not persist permanently there; the project is intended to be backed by a real database if persistence matters.
 
-**Demo:** `public/test-call.html` has an *Answering mode / Command mode* toggle. In Command mode the demo speaks the owner greeting, saves the dictated command to an on-page **Command inbox** (browser localStorage, with New/Done status and a "Mark done" button), and speaks the same confirmation.
-
-## Run locally
+## How to Run It
 
 ```bash
 cd call-assistant
 npm install
-cp .env.example .env      # keys can stay empty for demo mode
-npm start                 # http://localhost:3000
+cp .env.example .env   # keys can stay empty for demo mode
+npm start               # http://localhost:3000
 ```
 
-Then open `http://localhost:3000/test-call.html` and tap **Start Call**.
-To let Twilio reach your local server during testing, expose it with a tunnel, e.g. `ngrok http 3000`, and use that HTTPS URL as the webhook base.
+Then open http://localhost:3000/test-call.html and tap Start Call. To let Twilio reach a local server during testing, expose it with a tunnel, for example `ngrok http 3000`. To deploy on Vercel, import the repository, set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` and `PUBLIC_BASE_URL` in the project settings, then redeploy; without keys, all `/voice/*` webhooks still return valid TwiML and `POST /api/outbound-call` returns a clear `503 telephony_not_configured` response instead of crashing.
 
-## Deploy on Vercel
+## Limitations
 
-The project is already shaped for Vercel — no code changes needed:
+- Every call is capped at 60 seconds, so long conversations are not possible.
+- The dialogue manager matches FAQs with plain JavaScript intent matching, not a language model, so it can only answer the questions it has been given.
+- On Vercel, call summaries and commands are stored in JSON files that do not persist permanently.
+- The browser demo needs Chrome or Edge for microphone input.
 
-1. **Import the repo** in Vercel (Add New → Project → pick this repository). The committed `vercel.json` takes care of routing: requests to `/voice/*` and `/api/*` are rewritten to the Express app running as a serverless function (`api/index.js` re-exports the app from `server.js`), and everything else is served as static files from `public/`. Framework preset can stay "Other".
-2. **Set environment variables** in the Vercel project (Settings → Environment Variables), then redeploy:
-   - `TWILIO_ACCOUNT_SID`
-   - `TWILIO_AUTH_TOKEN`
-   - `TWILIO_PHONE_NUMBER` (the Twilio number, in +1… / E.164 format)
-   - `PUBLIC_BASE_URL` — your deployment URL, e.g. `https://call-assistant-xxxx.vercel.app` (no trailing slash)
-3. **Point the Twilio number at it** (Twilio Console → Phone Numbers → your number → Voice configuration):
-   - "A call comes in" webhook → `POST https://<your-domain>/voice/incoming`
-   - Status callback → `POST https://<your-domain>/voice/status`
+## What I'd Improve Next
 
-> **Storage caveat on Vercel:** call summaries are kept in `data/calls.json`, but a serverless function's filesystem is ephemeral — writes may be lost when the instance recycles, and multi-step call state kept in that file is not guaranteed to survive between webhook requests. Fine for testing the deployment; for durable logs, move `lib/store.js` to a real database (e.g. Vercel KV/Postgres). Locally and on a normal Node host the JSON store works as documented.
+- Back the call log and command inbox with a real database so they persist on Vercel.
+- Add an LLM-based dialogue layer as an optional enhancement, keeping the plain-JS manager as the fallback.
+- Add WhatsApp notifications for new call summaries and commands.
+- Add more FAQ intents and a way to edit them without changing code.
 
-## Going live on real phone calls — exact remaining steps
+## Engineering Decisions
 
-1. **Create a Twilio account** at twilio.com (Miller's own account — the only missing piece).
-2. **Buy a phone number** with Voice capability in the Twilio Console (or use the trial number). This number is the assistant's line.
-3. **Put the keys in `.env`**: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, and `PUBLIC_BASE_URL` (the deployed server's HTTPS URL). Restart/redeploy.
-4. **Deploy `server.js`** to any HTTPS Node host (Vercel/Render/Railway/a VPS) — Twilio webhooks must be publicly reachable over HTTPS.
-5. **Point the number's webhooks at this server** (Twilio Console → Phone Numbers → your number → Voice):
-   - "A call comes in" → `POST https://YOUR-DOMAIN/voice/incoming`
-   - Status callback → `POST https://YOUR-DOMAIN/voice/status`
-6. **Answering Miller's own calls:** in your phone's Phone app settings, enable **conditional call forwarding** (forward when busy / unanswered / unreachable) to the Twilio number, so calls Miller can't pick up land on Charco instead. Exact steps/codes vary by carrier (Jio/Airtel/Vi) — it is a phone-side setting, no code needed.
-7. **Outbound enquiry calls:** `POST /api/outbound-call` with JSON `{ "to": "+91…", "script": "…what to ask…", "forName": "Shop name" }` — the reply is saved to `/api/calls`.
-
-## Honest notes on limits
-
-- **Twilio trial accounts** can only call **verified** numbers, start outbound calls with a spoken trial message, and have limited credit. Upgrading removes these.
-- **India specifics:** buying an Indian (+91) local number on Twilio generally needs KYC/address proof, and Indian telecom rules (TRAI/DoT — e.g. 140-series for commercial calling) can apply to promotional use. Many people start with a US/international virtual number for personal testing; confirm current rules in the Twilio Console for your use case.
-- Speech recognition quality depends on Twilio's transcription of Indian English/Hindi (`hi-IN` hint is configured); very noisy lines can mis-hear — every transcript is saved so Miller can verify.
-- Summaries live in a local JSON file (`data/calls.json`) — perfect for personal scale; move to a database if call volume grows.
-
-## Files
-
-```
-server.js            Express app + all webhook/API endpoints (exports the app; listens only when run directly)
-api/index.js         Vercel serverless entry — re-exports the Express app from server.js
-vercel.json          Vercel routing: /voice/* and /api/* → api/index.js, everything else static from public/
-config.js            Assistant name, greetings, voices, FAQ answers, call timing (callTiming: target 30s / wrap up at 45s / hard cap 60s), ownerPhone + commandMode lines — edit freely
-lib/dialogue.js      Intent matching, name extraction, summary records, owner-number matching, command records
-lib/store.js         JSON-file storage for call summaries and voice commands
-public/index.html    Landing page
-public/test-call.html  Browser voice demo (Web Speech API) — Answering / Command mode toggle + Command inbox
-public/dialogue.js   Browser copy of the dialogue logic for the demo
-data/calls.json      Saved call summaries (starts empty)
-data/commands.json   Saved voice commands from Miller (starts empty)
-.env.example         The only secrets/config you need to fill
-```
+- **Plain-JS intent matching over an LLM:** the dialogue manager needs no external AI key, so the assistant works with zero accounts and zero cost, and its answers are predictable.
+- **A 60-second call cap over open-ended calls:** short calls keep the experience focused and the cost bounded, with a server-side wrap-up at 45 seconds so a call never overruns.
+- **One Express app over separate services:** static pages, voice webhooks and the JSON API live in a single `server.js`, so the whole assistant deploys as one unit on Vercel.
+- **JSON-file storage over a database for the first version:** call summaries and commands are simple records, so plain files are enough to get the product working — with the known trade-off that they are ephemeral on Vercel.
+- **A browser demo of the same flow over phone-only testing:** `test-call.html` runs the conversation in the browser with the Web Speech API, so the flow can be tested today with no Twilio account.
