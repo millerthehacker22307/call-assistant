@@ -34,7 +34,7 @@ Charco is one Express app. When a call comes in, Twilio bridges the call and pos
 ```bash
 cd call-assistant
 npm install
-cp .env.example .env   # keys can stay empty for demo mode
+cp .env.example .env   # keys can stay empty for demo mode (on Windows Command Prompt, use: copy .env.example .env)
 npm start               # http://localhost:3000
 ```
 
